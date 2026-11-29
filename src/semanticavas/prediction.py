@@ -131,8 +131,12 @@ def prepare_training(manifest_path: str | Path, ratings_path: str | Path,
     return x, y, fam, pd.DataFrame(meta_rows)
 
 
-def _choose_alpha(x, y, groups, alphas):
-    """Tune final-fit alpha using only training sounds, with group-aware folds."""
+def _choose_alpha(x, y, groups, alphas, lower=0., upper=100.):
+    """Tune final-fit alpha using only training sounds, with group-aware folds.
+
+    Inner predictions are clipped to the declared rating-scale bounds, matching
+    the clipping applied to the outer held-out evaluation and to prediction.
+    """
     n = len(x)
     folds = ([np.flatnonzero(groups == g) for g in np.unique(groups)]
              if groups is not None else [np.asarray([k]) for k in range(n)])
@@ -143,7 +147,7 @@ def _choose_alpha(x, y, groups, alphas):
             train = np.setdiff1d(np.arange(n), test)
             if len(train) < 3:
                 raise ValueError('Too few training sounds for inner validation')
-            prediction = np.clip(_ridge_fit_predict(x[train], y[train], x[test], alpha), 0, 100)
+            prediction = np.clip(_ridge_fit_predict(x[train], y[train], x[test], alpha), lower, upper)
             fold_errors.append(float(np.abs(prediction - y[test]).mean()))
         losses.append(float(np.mean(fold_errors)))
     return float(alphas[int(np.argmin(losses))])
@@ -235,7 +239,7 @@ def train_wav_predictor(manifest_path, ratings_path, scales, *, max_seconds=5.0,
         'missing_policy': missing_policy,
         'feature_extractor_full_recording': max_seconds is None,
     }
-    alpha = _choose_alpha(x, y, groups, alphas)
+    alpha = _choose_alpha(x, y, groups, alphas, lower, upper)
     x_mean = x.mean(axis=0)
     x_scale = x.std(axis=0)
     x_scale[x_scale < 1e-12] = 1.0
