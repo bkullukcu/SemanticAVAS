@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — consistent scale bounds in final-model tuning
+
+- `_choose_alpha` now clips inner predictions to the declared `scale_bounds` instead of a
+  hard-coded 0–100 range, so the final model's alpha is chosen under the same rule as the
+  reported held-out evaluation and `predict`. Default (0–100) behaviour is unchanged.
+
 ## 0.9.0 — WAV-to-semantic prediction
 
 - Added a trained WAV predictor with a portable NumPy model archive and CLI commands.
