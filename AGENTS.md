@@ -11,6 +11,9 @@ Read `README.md`, `ROADMAP.md`, `docs/RESEARCH_NOTES.md`, `docs/AI_DISCLOSURE.md
 4. Never fabricate measurements, listeners, uncertainty estimates, acceptance thresholds, benchmark outcomes, citations or DOI records.
 5. Identify AI-assisted changes in the PR and document assumptions and limitations. Keep examples and synthetic fixtures distinguishable from empirical data.
 6. Preserve original data rights: no confidential, restricted or third-party measurements in public commits.
+7. Keep at most two open AI branches (feature or research) at a time, besides `ai-dev` and `ai-snapshots/*`. Before starting new work, finish, update or close an existing AI branch; do not create parallel branches that carry the same diff.
+8. Prioritize changes that verify numerical or scientific correctness against an independent reference (closed-form solutions, published benchmark values, or an established reference implementation) over additional input-validation or metadata "contract" tests.
+9. Add a `Co-authored-by:` trailer naming the AI assistant to every AI-authored commit.
 
 ## Required verification
 ```bash
