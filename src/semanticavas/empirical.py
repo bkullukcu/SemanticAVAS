@@ -23,7 +23,12 @@ def validate_semantic_ratings(frame: pd.DataFrame, scales, *, participant='parti
     specs=resolve_scales(scales,scale_specs)
     for s in scales:
         f[s]=pd.to_numeric(f[s],errors='raise').astype(float)
-        specs[s].validate(f[s].to_numpy(),allow_missing=True)
+        try:
+            specs[s].validate(f[s].to_numpy(),allow_missing=True)
+        except ValueError as exc:
+            if scale_specs is None:
+                raise ValueError('ratings outside 0-100 or nonfinite') from exc
+            raise
     pp=sorted(f[participant].unique(),key=str)
     ss=sorted(f[stimulus].unique(),key=str)
     if len(pp)<min_participants or len(ss)<2:raise ValueError('too few participants/stimuli')
