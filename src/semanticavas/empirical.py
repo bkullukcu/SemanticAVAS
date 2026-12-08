@@ -6,11 +6,12 @@ independently paired synthesis parameters and listener ratings.
 from __future__ import annotations
 import numpy as np
 import pandas as pd
+from .scales import resolve_scales, target_loss, normalized_mae
 
 
 def validate_semantic_ratings(frame: pd.DataFrame, scales, *, participant='participant', stimulus='stimulus',
-                              min_participants=2, require_complete_grid=True):
-    """Audit finite 0-100 data without silently imputing missing scale ratings."""
+                              min_participants=2, require_complete_grid=True, scale_specs=None):
+    """Audit declared scale bounds (legacy default 0–100), preserving missing ratings."""
     scales=list(scales)
     if not scales or len(set(scales))!=len(scales):
         raise ValueError('nonempty unique scales required')
@@ -19,11 +20,10 @@ def validate_semantic_ratings(frame: pd.DataFrame, scales, *, participant='parti
     f=frame[req].copy()
     if f[[participant,stimulus]].isna().any().any():raise ValueError('missing IDs')
     if f.duplicated([participant,stimulus]).any():raise ValueError('duplicate subject-stimulus row')
+    specs=resolve_scales(scales,scale_specs)
     for s in scales:
         f[s]=pd.to_numeric(f[s],errors='raise').astype(float)
-        vals=f[s].dropna().values
-        if not np.isfinite(vals).all() or np.any((vals<0)|(vals>100)):
-            raise ValueError('ratings outside 0-100 or nonfinite')
+        specs[s].validate(f[s].to_numpy(),allow_missing=True)
     pp=sorted(f[participant].unique(),key=str)
     ss=sorted(f[stimulus].unique(),key=str)
     if len(pp)<min_participants or len(ss)<2:raise ValueError('too few participants/stimuli')
@@ -32,17 +32,17 @@ def validate_semantic_ratings(frame: pd.DataFrame, scales, *, participant='parti
     return f
 
 
-def aggregate_semantics(frame,scales):
+def aggregate_semantics(frame,scales,*,scale_specs=None):
     """Mean per sound+scale; denominators follow observed (not imputed) cells."""
-    f=validate_semantic_ratings(frame,scales)
+    f=validate_semantic_ratings(frame,scales,scale_specs=scale_specs)
     means=f.groupby('stimulus',sort=True)[list(scales)].mean()
     coverage=f.groupby('stimulus',sort=True)[list(scales)].count()
     return means,coverage
 
 
-def bootstrap_profiles(frame,scales,n_boot=2000,seed=2026):
+def bootstrap_profiles(frame,scales,n_boot=2000,seed=2026,*,scale_specs=None):
     """Participant cluster bootstrap, skipping missing values within each replicate."""
-    f=validate_semantic_ratings(frame,scales)
+    f=validate_semantic_ratings(frame,scales,scale_specs=scale_specs)
     pp=sorted(f.participant.unique(),key=str)
     ss=sorted(f.stimulus.unique(),key=str)
     cube=np.stack([f.loc[f.participant==p].set_index('stimulus').reindex(ss)[list(scales)].to_numpy(float) for p in pp])
@@ -63,23 +63,33 @@ def bootstrap_profiles(frame,scales,n_boot=2000,seed=2026):
     return (pd.DataFrame(low,index=ss,columns=scales),pd.DataFrame(high,index=ss,columns=scales))
 
 
-def rank_existing_sounds(means,target,*,weights=None,scale_ranges=None):
+def rank_existing_sounds(means,target,*,weights=None,scale_ranges=None,scale_specs=None):
     cols=list(target)
     if not cols or not set(cols).issubset(means.columns):raise ValueError('unknown scales')
     w=np.asarray([1 if weights is None else weights.get(c,1.) for c in cols],float)
-    width=np.asarray([100 if scale_ranges is None else scale_ranges[c] for c in cols],float)
+    specs=resolve_scales(cols,scale_specs)
+    width=np.asarray([specs[c].width if scale_ranges is None else scale_ranges[c] for c in cols],float)
     t=np.asarray([target[c] for c in cols],float)
     if not np.isfinite(t).all() or not np.isfinite(w).all() or not np.isfinite(width).all() or np.any(w<0) or w.sum()<=0 or np.any(width<=0):
         raise ValueError('invalid target/weights/widths')
     mm=means[cols].to_numpy(float)
     if not np.isfinite(mm).all():raise ValueError('nonfinite means')
-    score=np.sum(w*((mm-t)/width)**2,axis=1)/w.sum()
+    if scale_specs is not None:
+        for i,k in enumerate(cols):
+            specs[k].validate(mm[:,i]); specs[k].validate(t[i])
+    score=target_loss(mm,t,w,width)
     return pd.DataFrame({'stimulus':means.index,'target_loss':score}).sort_values(['target_loss','stimulus'],kind='stable').reset_index(drop=True)
 
 
-def bootstrap_target(frame,target,n_boot=2000,seed=2026):
+def bootstrap_target(frame,target,n_boot=2000,seed=2026,*,weights=None,scale_ranges=None,scale_specs=None):
     cols=list(target)
-    f=validate_semantic_ratings(frame,cols)
+    f=validate_semantic_ratings(frame,cols,scale_specs=scale_specs)
+    if not isinstance(n_boot,(int,np.integer)) or n_boot<2:raise ValueError('n_boot>=2')
+    specs=resolve_scales(cols,scale_specs)
+    w=np.asarray([1. if weights is None else weights.get(k,1.) for k in cols])
+    width=np.asarray([specs[k].width if scale_ranges is None else scale_ranges[k] for k in cols])
+    if scale_specs is not None:
+        for k in cols:specs[k].validate(target[k])
     pp=sorted(f.participant.unique(),key=str); ss=sorted(f.stimulus.unique(),key=str)
     cube=np.stack([f.loc[f.participant==p].set_index('stimulus').reindex(ss)[cols].to_numpy(float) for p in pp]);
     rng=np.random.default_rng(seed)
@@ -90,19 +100,19 @@ def bootstrap_target(frame,target,n_boot=2000,seed=2026):
         den=np.isfinite(a).sum(0)
         mean=np.divide(np.nansum(a,axis=0),den,out=np.full((len(ss),len(cols)),np.nan),where=den>0)
         if not np.isfinite(mean).all():raise ValueError('unobserved bootstrap profile')
-        cost=((mean-t)**2).mean(1)
+        cost=target_loss(mean,t,w,width)
         tally[np.argmin(cost)]+=1
     return pd.DataFrame({'stimulus':ss,'bootstrap_selection_fraction':tally/n_boot}).sort_values('bootstrap_selection_fraction',ascending=False).reset_index(drop=True)
 
 
-def leave_one_participant_out(frame,target):
+def leave_one_participant_out(frame,target,*,weights=None,scale_ranges=None,scale_specs=None):
     cols=list(target)
-    f=validate_semantic_ratings(frame,cols)
+    f=validate_semantic_ratings(frame,cols,scale_specs=scale_specs)
     out=[]
     for p in sorted(f.participant.unique(),key=str):
         sub=f.loc[f.participant!=p]
-        means,_=aggregate_semantics(sub,cols)
-        rank=rank_existing_sounds(means,target)
+        means,_=aggregate_semantics(sub,cols,scale_specs=scale_specs)
+        rank=rank_existing_sounds(means,target,weights=weights,scale_ranges=scale_ranges,scale_specs=scale_specs)
         out.append({'left_out_participant':p,'selected_stimulus':rank.iloc[0]['stimulus'],'target_loss':float(rank.iloc[0]['target_loss'])})
     return pd.DataFrame(out)
 
@@ -130,7 +140,21 @@ def _ridge_fit_predict(train_x,train_y,test_x,alpha):
     return vx@beta+ym
 
 
-def nested_leave_one_sound_out(features,targets,alpha_grid=(.1,1.,10.,100.,1000.),inner_splits=4):
+def _bound_prediction(predictions, bounds):
+    """Apply declared response bounds to held-out predictions, including inner folds."""
+    if bounds is None:
+        return predictions
+    lower, upper = [np.asarray(v, dtype=float) for v in bounds]
+    k = predictions.shape[-1]
+    if (lower.shape != (k,) or upper.shape != (k,)
+            or not np.isfinite(lower).all() or not np.isfinite(upper).all()
+            or np.any(lower >= upper)):
+        raise ValueError('prediction bounds must contain finite lower/upper arrays per scale')
+    return np.clip(predictions, lower, upper)
+
+
+def nested_leave_one_sound_out(features,targets,alpha_grid=(.1,1.,10.,100.,1000.),inner_splits=4,
+                               prediction_bounds=None):
     """True outer sound-level LOOCV; features standardized and alpha tuned inside folds."""
     x=np.asarray(features,float);y=np.asarray(targets,float)
     if x.ndim!=2 or y.ndim!=2 or len(x)!=len(y) or len(x)<10 or not np.isfinite(x).all() or not np.isfinite(y).all():
@@ -143,16 +167,17 @@ def nested_leave_one_sound_out(features,targets,alpha_grid=(.1,1.,10.,100.,1000.
             errors=[]
             for va in folds:
                 it=np.setdiff1d(tr,va)
-                pred=_ridge_fit_predict(x[it],y[it],x[va],float(alpha))
-                errors.append(abs(y[va]-pred).mean())
+                pred=_bound_prediction(_ridge_fit_predict(x[it],y[it],x[va],float(alpha)), prediction_bounds)
+                errors.append(normalized_mae(pred,y[va],prediction_bounds))
             loss.append(float(np.mean(errors)))
         a=float(alpha_grid[int(np.argmin(loss))]);alphas.append(a)
-        out[heldout]=_ridge_fit_predict(x[tr],y[tr],x[[heldout]],a)[0]
+        out[heldout]=_bound_prediction(_ridge_fit_predict(x[tr],y[tr],x[[heldout]],a), prediction_bounds)[0]
         baseline[heldout]=y[tr].mean(0)
     return out,baseline,np.array(alphas)
 
 
-def nested_leave_one_group_out(features,targets,groups,alpha_grid=(.1,1.,10.,100.,1000.)):
+def nested_leave_one_group_out(features,targets,groups,alpha_grid=(.1,1.,10.,100.,1000.),
+                              prediction_bounds=None):
     """Source-blocked outer CV and source-blocked alpha tuning.
 
     The caller must provide reliable source group identifiers; unknown siblings
@@ -173,10 +198,10 @@ def nested_leave_one_group_out(features,targets,groups,alpha_grid=(.1,1.,10.,100
             for val_group in inner_groups:
                 it=tr[g[tr]!=val_group];iv=tr[g[tr]==val_group]
                 if len(it)<3:raise ValueError('too few inner training sounds')
-                estimate=_ridge_fit_predict(x[it],y[it],x[iv],float(alpha))
-                fold_losses.append(np.mean(abs(estimate-y[iv])))
+                estimate=_bound_prediction(_ridge_fit_predict(x[it],y[it],x[iv],float(alpha)), prediction_bounds)
+                fold_losses.append(normalized_mae(estimate,y[iv],prediction_bounds))
             scores.append(float(np.mean(fold_losses)))
         a=float(alpha_grid[int(np.argmin(scores))]);selected[te]=a
-        pred[te]=_ridge_fit_predict(x[tr],y[tr],x[te],a)
+        pred[te]=_bound_prediction(_ridge_fit_predict(x[tr],y[tr],x[te],a), prediction_bounds)
         base[te]=y[tr].mean(0)
     return pred,base,selected
