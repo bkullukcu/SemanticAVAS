@@ -113,7 +113,7 @@ def _finish(df, input_path, schema_path, output_dir, cfg, source_type):
     df = df.sort_values(['participant', 'stimulus'] + (['trial'] if 'trial' in df else []), kind='stable').reset_index(drop=True)
     from .core import SemanticAtlas
     # End-to-end compatibility check with the existing ranking model.
-    atlas = SemanticAtlas(df, scales)
+    atlas = SemanticAtlas(df, scales, scale_specs=cfg['scales'])
     if len(atlas.means) < 2:
         raise InputContractError('insufficient unique stimuli')
     out = Path(output_dir); out.mkdir(parents=True, exist_ok=True)
