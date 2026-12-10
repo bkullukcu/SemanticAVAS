@@ -8,6 +8,10 @@ SemanticAVAS groups perceptual ratings by listener and evaluated sound, builds p
 
 **Research software preview · v0.9.1 · Python 3.10–3.13 · MIT**
 
+## Interactive demo
+
+[Open the browser demo on Hugging Face](https://huggingface.co/spaces/bkullukcu/SemanticAVAS). Explore semantic target matching using synthetic listener ratings and illustrative, uncalibrated audio. The demo illustrates selected methods and does not establish independent experimental validation. No installation is required.
+
 ## Example: from ratings to a sound choice
 
 ![Synthetic semantic stimulus profiles with listener-bootstrap intervals](docs/figures/semantic_profiles.svg)
