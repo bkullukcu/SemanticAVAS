@@ -1,0 +1,90 @@
+name: Hugging Face Space Sync
+
+on:
+  pull_request:
+    paths:
+      - 'huggingface/space/**'
+      - 'scripts/hf_space_sync.py'
+      - '.github/workflows/huggingface-space.yml'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only compare the payload; do not write to Hugging Face'
+        type: boolean
+        default: true
+        required: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hf-space-${{ github.event_name == 'pull_request' && github.ref || 'deployment' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.2
+      - run: python scripts/hf_space_sync.py validate
+
+  plan:
+    needs: validate
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'release' && !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      remote_sha: ${{ steps.plan.outputs.remote_sha }}
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.2 huggingface_hub==0.34.4
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/hf_space_sync.py plan
+
+  publish:
+    needs: plan
+    if: >-
+      needs.plan.outputs.has_changes == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && !inputs.dry_run) ||
+       (github.event_name == 'release' && !github.event.release.prerelease))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: huggingface
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install PyYAML==6.0.2 huggingface_hub==0.34.4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_PARENT_SHA: ${{ needs.plan.outputs.remote_sha }}
+        run: python scripts/hf_space_sync.py publish
