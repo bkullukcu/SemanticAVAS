@@ -18,7 +18,7 @@ _PATTERNS = (
     r"\breview[_ -]+" r"response\b",
     r"\bpeer[_ -]+review[_ -]+" r"revision\b",
     r"\bmajor[_ -]+" r"revision\b",
-    r"\bpaper[_ -]+(?:sub" r"mission|review|rebuttal)\b",
+    r"\bpaper[_ -]+(?:sub" r"mission|review|re" r"buttal)\b",
     r"\b(?:journal|editorial)[_ -]+(?:sub" r"mission|decision|response)\b",
     r"\bre" r"buttal\b",
     r"\bre" r"submission\b",
@@ -27,7 +27,7 @@ _PRIVATE = re.compile("|".join(_PATTERNS), re.IGNORECASE)
 
 
 def test_pattern_contract():
-    for value in ("soft" + "warex", "SO" + "FTX-D-26-12345",
+    for value in ("soft" + "warex", "SO" + "FTX" + "-D-26-12345",
                   "manu" + "script", "review" + "er_benchmark.py",
                   "review_" + "response.md", "paper_" + "submission",
                   "ref" + "eree"):
