@@ -39,3 +39,8 @@ Run available checks and report only observed results. GitHub Actions validates 
 - Keep `main` stable: any promotion from `ai-dev` to `main` requires explicit human approval. Never silently retarget a PR to `main`.
 - Create a dated `ai-snapshots/YYYY-MM-DD` branch from the `ai-dev` head on weekly audit days, unless it already exists. A snapshot is a reference for recovery; do not force-update or overwrite it.
 - Exclude release/version/DOI changes, scientific interpretation, new unvalidated algorithms, security/workflow changes, and schema-breaking changes from unattended merging; leave those PRs in draft and report them for human assessment.
+
+## Public-content boundary
+- Keep non-public scholarly correspondence, editorial identifiers, evaluation-process records and unpublished author materials outside public repositories. Use neutral technical terminology in filenames, source, tests, documentation, branch names, commits, issues, pull requests, comments and release descriptions. Preserve verified public citations and scientific limitations.
+- Before any public write, inspect the proposed full text and paths privately. Do not publish a file or metadata entry containing restricted information, even temporarily. If uncertain, stop and report privately; do not quote the finding in public logs or messages.
+- Run the tracked-tree terminology check in the normal test suite. It is a limited text heuristic, not a substitute for checking metadata, binary material, data permissions or historical exposure. Do not weaken the check to pass an unrelated change.
