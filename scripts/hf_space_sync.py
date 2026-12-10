@@ -4,6 +4,7 @@ import hashlib
 from html.parser import HTMLParser
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,6 +20,26 @@ REQUIRED_JOBS = {"test (ubuntu-latest, 3.10)", "test (ubuntu-latest, 3.12)",
                  "test (ubuntu-latest, 3.13)", "test (windows-latest, 3.12)",
                  "test (macos-latest, 3.12)", "build"}
 
+
+_PUBLIC_BOUNDARY = re.compile("|".join((
+    r"\bsoft" r"warex\b", r"\bsoft" r"x\b",
+    r"\b[a-z]{2,12}-d-\d{2}-\d{4,}\b",
+    r"\bmanu" r"script(?:s)?\b", r"\bref" r"eree(?:s)?\b",
+    r"\breview" r"er(?:s)?\b", r"\breview" r"er[_-]",
+    r"\breview[_ -]+" r"response\b",
+    r"\bpeer[_ -]+review[_ -]+" r"revision\b",
+    r"\bmajor[_ -]+" r"revision\b",
+    r"\bpaper[_ -]+(?:sub" r"mission|review|re" r"buttal)\b",
+    r"\b(?:journal|editorial)[_ -]+(?:sub" r"mission|decision|response)\b",
+    r"\bre" r"buttal\b", r"\bre" r"submission\b",
+)), re.IGNORECASE)
+
+
+def verify_public_text(name, content):
+    if _PUBLIC_BOUNDARY.search(name) or _PUBLIC_BOUNDARY.search(content):
+        raise ValueError("Non-public terminology detected in Space payload")
+
+
 def validate():
     if not ROOT.is_dir() or ROOT.is_symlink() or ROOT.parent.is_symlink():
         raise ValueError("Missing or invalid huggingface/space directory")
@@ -27,6 +48,8 @@ def validate():
         raise ValueError("Unexpected or missing Space files; check the explicit allowlist")
     if any(not p.is_file() or p.is_symlink() or not 0 < p.stat().st_size <= 2_000_000 for p in entries):
         raise ValueError("Invalid Space file, symlink, or size")
+    for p in entries:
+        verify_public_text(p.name, p.read_text(encoding="utf-8"))
     parts = (ROOT / "README.md").read_text(encoding="utf-8").split("---", 2)
     if len(parts) != 3 or parts[0].strip():
         raise ValueError("Missing README YAML metadata")
@@ -72,10 +95,35 @@ def validate():
         subprocess.run(["node", "test_engine.js"], cwd=ROOT, check=True)
     print("Validated explicit payload, metadata and JavaScript syntax.")
 
+
+def verify_trigger(event_name, ref, sha, repository, payload):
+    if repository != REPO or ref != "refs/heads/main":
+        raise RuntimeError("Only the expected main branch may deploy")
+    if event_name == "workflow_dispatch":
+        return
+    if event_name != "workflow_run":
+        raise RuntimeError("Unexpected deployment trigger")
+    run = payload.get("workflow_run") or {}
+    if not (
+        run.get("name") == "Tests"
+        and run.get("path") == ".github/workflows/ci.yml"
+        and run.get("event") == "push"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and run.get("head_branch") == "main"
+        and run.get("head_sha") == sha
+        and (run.get("head_repository") or {}).get("full_name") == REPO
+        and (run.get("repository") or {}).get("full_name") == REPO
+    ):
+        raise RuntimeError("Untrusted or stale upstream CI event")
+
+
 def verify_main():
     sha = os.environ["GITHUB_SHA"]
-    if os.environ["GITHUB_REPOSITORY"] != REPO:
-        raise RuntimeError("Unexpected source repository")
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event_file:
+        payload = json.load(event_file)
+    verify_trigger(os.environ["GITHUB_EVENT_NAME"], os.environ["GITHUB_REF"],
+                   sha, os.environ["GITHUB_REPOSITORY"], payload)
     main = subprocess.check_output(["git", "ls-remote", "origin", "refs/heads/main"], text=True).split()
     if not main or main[0] != sha:
         raise RuntimeError("Only the current main commit may be deployed")
@@ -142,6 +190,7 @@ def plan():
 def publish():
     from huggingface_hub import HfApi, CommitOperationAdd
     verify_ci()
+    validate()
     token = os.environ.get("HF_TOKEN")
     if not token:
         raise RuntimeError("Configure the environment secret HF_TOKEN")
