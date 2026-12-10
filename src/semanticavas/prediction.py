@@ -16,7 +16,8 @@ import numpy as np
 import pandas as pd
 
 from .acoustic_features import FEATURE_NAMES, features_from_wav_bytes
-from .empirical import nested_leave_one_group_out, nested_leave_one_sound_out, _ridge_fit_predict
+from .empirical import nested_leave_one_group_out, nested_leave_one_sound_out, _ridge_fit_predict, _bound_prediction
+from .scales import resolve_scales, normalized_mae
 
 ALPHAS = (0.1, 1.0, 10.0, 100.0, 1000.0)
 FORMAT_VERSION = 1
@@ -83,7 +84,8 @@ def prepare_training(manifest_path: str | Path, ratings_path: str | Path,
         raise ValueError('missing_policy must be error or stimulus_mean')
     if scale_bounds is not None and set(scale_bounds) != set(scales):
         raise ValueError('scale_bounds must cover exactly the selected scales')
-    bounds = {name: (0., 100.) if scale_bounds is None else tuple(scale_bounds[name]) for name in scales}
+    specs = resolve_scales(scales, scale_bounds)
+    bounds = {name: (spec.minimum,spec.maximum) for name,spec in specs.items()}
     for scale in scales:
         lo, hi = bounds[scale]
         if not np.isfinite([lo, hi]).all() or lo >= hi:
@@ -131,11 +133,13 @@ def prepare_training(manifest_path: str | Path, ratings_path: str | Path,
     return x, y, fam, pd.DataFrame(meta_rows)
 
 
-def _choose_alpha(x, y, groups, alphas):
+def _choose_alpha(x, y, groups, alphas, prediction_bounds=None):
     """Tune final-fit alpha using only training sounds, with group-aware folds."""
     n = len(x)
+    if prediction_bounds is None:
+        prediction_bounds=(np.zeros(y.shape[1]),np.full(y.shape[1],100.))
     folds = ([np.flatnonzero(groups == g) for g in np.unique(groups)]
-             if groups is not None else [np.asarray([k]) for k in range(n)])
+             if groups is not None else np.array_split(np.arange(n),4))
     losses = []
     for alpha in alphas:
         fold_errors = []
@@ -143,8 +147,8 @@ def _choose_alpha(x, y, groups, alphas):
             train = np.setdiff1d(np.arange(n), test)
             if len(train) < 3:
                 raise ValueError('Too few training sounds for inner validation')
-            prediction = np.clip(_ridge_fit_predict(x[train], y[train], x[test], alpha), 0, 100)
-            fold_errors.append(float(np.abs(prediction - y[test]).mean()))
+            prediction = _bound_prediction(_ridge_fit_predict(x[train], y[train], x[test], alpha), prediction_bounds)
+            fold_errors.append(normalized_mae(prediction,y[test],prediction_bounds))
         losses.append(float(np.mean(fold_errors)))
     return float(alphas[int(np.argmin(losses))])
 
@@ -206,15 +210,19 @@ def train_wav_predictor(manifest_path, ratings_path, scales, *, max_seconds=5.0,
     x, y, groups, audio_table = prepare_training(
         manifest_path, ratings_path, scales, max_seconds=max_seconds,
         scale_bounds=scale_bounds, missing_policy=missing_policy)
-    if groups is None:
-        cv_pred, cv_baseline, cv_alpha = nested_leave_one_sound_out(x, y, alpha_grid=alphas)
-        cv_method = 'nested_leave_one_sound_out'
-    else:
-        cv_pred, cv_baseline, cv_alpha = nested_leave_one_group_out(x, y, groups, alpha_grid=alphas)
-        cv_method = 'nested_leave_one_family_out'
-    limits = {name: (0., 100.) if scale_bounds is None else tuple(scale_bounds[name]) for name in scales}
+    specs = resolve_scales(scales,scale_bounds)
+    limits = {name:(spec.minimum,spec.maximum) for name,spec in specs.items()}
     lower = np.asarray([limits[name][0] for name in scales])
     upper = np.asarray([limits[name][1] for name in scales])
+    prediction_bounds = (lower, upper)
+    if groups is None:
+        cv_pred, cv_baseline, cv_alpha = nested_leave_one_sound_out(
+            x, y, alpha_grid=alphas, prediction_bounds=prediction_bounds)
+        cv_method = 'nested_leave_one_sound_out'
+    else:
+        cv_pred, cv_baseline, cv_alpha = nested_leave_one_group_out(
+            x, y, groups, alpha_grid=alphas, prediction_bounds=prediction_bounds)
+        cv_method = 'nested_leave_one_family_out'
     cv_pred = np.clip(cv_pred, lower, upper)
     absolute = np.abs(cv_pred - y)
     baseline_absolute = np.abs(cv_baseline - y)
@@ -235,7 +243,7 @@ def train_wav_predictor(manifest_path, ratings_path, scales, *, max_seconds=5.0,
         'missing_policy': missing_policy,
         'feature_extractor_full_recording': max_seconds is None,
     }
-    alpha = _choose_alpha(x, y, groups, alphas)
+    alpha = _choose_alpha(x, y, groups, alphas, prediction_bounds)
     x_mean = x.mean(axis=0)
     x_scale = x.std(axis=0)
     x_scale[x_scale < 1e-12] = 1.0

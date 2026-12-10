@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 from scipy.io import wavfile
 from scipy.optimize import linprog
+from .scales import resolve_scales, target_loss
 
 __all__=['SemanticAtlas','RidgeSurrogate','pareto_front','synthesize','write_wav','group_holdout']
 
@@ -13,7 +14,7 @@ class SemanticAtlas:
     Rows are participant x stimulus. Multiple repetitions are averaged before
     participants. Scales must be explicitly named; the API does not infer polarity.
     """
-    def __init__(self,frame,scales,participant='participant',stimulus='stimulus'):
+    def __init__(self,frame,scales,participant='participant',stimulus='stimulus',*,scale_specs=None):
         self.scales=list(scales); self.participant=participant; self.stimulus=stimulus
         if not self.scales or len(set(self.scales))!=len(self.scales):raise ValueError('unique scales required')
         req=[participant,stimulus]+self.scales
@@ -21,6 +22,9 @@ class SemanticAtlas:
         if frame[req].isna().any().any():raise ValueError('missing identifiers or ratings')
         f=frame[req].copy();f[self.scales]=f[self.scales].astype(float)
         if not np.isfinite(f[self.scales]).all().all():raise ValueError('nonfinite ratings')
+        self.scale_specs=resolve_scales(self.scales,scale_specs) if scale_specs is not None else None
+        if self.scale_specs is not None:
+            for k in self.scales:self.scale_specs[k].validate(f[k].to_numpy())
         self.frame=f.groupby([participant,stimulus],as_index=False)[self.scales].mean()
         self.means=self.frame.groupby(stimulus)[self.scales].mean().sort_index()
 
@@ -34,11 +38,11 @@ class SemanticAtlas:
         if not cols or not set(cols)<=set(self.scales):raise ValueError('unknown/empty target scales')
         t=np.array([target[c] for c in cols],float)
         w=np.array([1. if weights is None else weights.get(c,1.) for c in cols])
-        r=np.array([100. if scale_ranges is None else scale_ranges[c] for c in cols])
+        r=np.array([(100. if self.scale_specs is None else self.scale_specs[c].width) if scale_ranges is None else scale_ranges[c] for c in cols])
         if not np.isfinite(t).all() or not np.isfinite(w).all() or np.any(w<0) or w.sum()==0 or not np.isfinite(r).all() or np.any(r<=0):
             raise ValueError('invalid target, weights or scale widths')
         from .empirical import rank_existing_sounds
-        ranked=rank_existing_sounds(self.means,target,weights=weights,scale_ranges=scale_ranges)
+        ranked=rank_existing_sounds(self.means,target,weights=weights,scale_ranges=scale_ranges,scale_specs=self.scale_specs)
         return self.means.join(ranked.set_index('stimulus')['target_loss']).sort_values('target_loss',kind='stable')
 
     def intervals(self,n_boot=1000,seed=2026):
@@ -78,15 +82,17 @@ class SemanticAtlas:
         if not cols or not set(cols)<=set(scales):raise ValueError("unknown/empty target scales")
         t=np.asarray([target[c] for c in cols],float)
         w=np.asarray([1. if weights is None else weights.get(c,1.) for c in cols],float)
-        r=np.asarray([100. if scale_ranges is None else scale_ranges[c] for c in cols],float)
+        r=np.asarray([(100. if self.scale_specs is None else self.scale_specs[c].width) if scale_ranges is None else scale_ranges[c] for c in cols],float)
         if not (np.isfinite(t).all() and np.isfinite(w).all() and np.isfinite(r).all()) or np.any(w<0) or w.sum()<=0 or np.any(r<=0):
             raise ValueError("invalid targets, weights, scale widths")
+        if self.scale_specs is not None:
+            for k in cols:self.scale_specs[k].validate(target[k])
         indices=[scales.index(c) for c in cols]
         rng=np.random.default_rng(seed)
         tally=np.zeros(len(stimuli),dtype=int)
         for ids_sample in rng.integers(len(ids),size=(n_boot,len(ids))):
             avg=cube[ids_sample].mean(axis=0)[:,indices]
-            loss=np.sum(w*((avg-t)/r)**2,axis=1)/w.sum()
+            loss=target_loss(avg,t,w,r)
             tally[int(np.argmin(loss))]+=1
         return pd.Series(tally/n_boot,index=stimuli,name="bootstrap_selection_fraction")
 
