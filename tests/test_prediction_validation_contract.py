@@ -1,4 +1,4 @@
-"""Regression contracts for the SoftwareX 01551 review revision.
+"""Regression contracts for prediction validation.
 
 Fixtures are synthetic. They do not establish perceptual validity.
 """

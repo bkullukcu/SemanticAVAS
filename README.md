@@ -120,7 +120,7 @@ Training produces `semantic_model.npz`, `heldout_predictions.csv`, `audio_summar
 
 See [WAV prediction](docs/WAV_PREDICTION.md) for data layouts, examples, model interpretation and Python use. The training WAVs and questionnaire scales determine the application domain of the fitted model.
 
-## Scope of the prediction model and SoftwareX peer-review revision
+## Scope of the prediction model
 
 The catalogue path only ranks sounds **already evaluated by listeners**. The
 experimental WAV path can return an estimate for an unrated WAV after it has
@@ -129,7 +129,7 @@ reliable transfer across independent sound-source groups. In the 35-sound
 study, leave-one-sound-out MAE was 13.41 for ridge and 13.58 for the
 training mean, while source-block MAE was 16.39 versus 15.41. A revised,
 restricted-data comparison with SVR and random forests is documented in
-[peer-review methods](docs/SOFTWAREX_REVIEW_REVISION.md).
+[prediction methods](docs/PREDICTION_METHODS.md).
 
 The catalogue and WAV ranking APIs now share a 100-point default scale width
 for 0--100 questionnaires. The WAV model also accepts explicit alternative

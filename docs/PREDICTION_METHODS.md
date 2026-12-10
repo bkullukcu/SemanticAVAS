@@ -1,8 +1,7 @@
-# SoftwareX peer-review revision: methods and limitations
+# Prediction methods and limitations
 
-This document accompanies manuscript SOFTX-D-26-01551. The original
-v0.9.0 release remains available at DOI 10.5281/zenodo.23661611.
-The revision branch is **not** a new archived software release.
+The v0.9.0 release remains available at DOI 10.5281/zenodo.23661611.
+This development branch is **not** a new archived software release.
 
 ## Two distinct operations
 
